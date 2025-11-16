@@ -12,6 +12,320 @@
 - **Test Coverage**: 100%
 - **License**: ISC
 
+## How to Use
+
+### Installation
+
+```bash
+npm install @ferjssilva/fast-crud-api
+```
+
+**Peer dependencies** (must be installed separately):
+```bash
+npm install fastify mongoose
+```
+
+### Basic Setup
+
+```javascript
+const fastify = require('fastify')();
+const mongoose = require('mongoose');
+const fastCrudApi = require('@ferjssilva/fast-crud-api');
+
+// Connect to MongoDB
+await mongoose.connect('mongodb://localhost:27017/mydb');
+
+// Define your Mongoose models
+const User = mongoose.model('User', new mongoose.Schema({
+  name: String,
+  email: { type: String, unique: true },
+  age: Number
+}));
+
+const Post = mongoose.model('Post', new mongoose.Schema({
+  title: String,
+  content: String,
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
+}));
+
+// Register the plugin
+await fastify.register(fastCrudApi, {
+  prefix: '/api',
+  models: [User, Post],
+  methods: {
+    users: ['GET', 'POST', 'PUT', 'DELETE'],
+    posts: ['GET', 'POST', 'DELETE']
+  }
+});
+
+// Start the server
+await fastify.listen({ port: 3000 });
+```
+
+### Configuration Options
+
+The plugin accepts the following options:
+
+| Option | Type | Required | Default | Description |
+|--------|------|----------|---------|-------------|
+| `models` | Array | Yes | - | Array of Mongoose models to generate routes for |
+| `prefix` | String | No | `/api` | Base path prefix for all routes |
+| `methods` | Object | No | `{}` | HTTP methods allowed per model (by collection name) |
+
+**Methods Configuration**:
+- Key: Model collection name (plural, lowercase)
+- Value: Array of allowed HTTP methods: `['GET', 'POST', 'PUT', 'DELETE']`
+- If a model is not listed or has empty array, no routes are created for it
+- Model names are matched case-insensitively
+
+### Generated API Endpoints
+
+For each model with allowed methods, the following routes are generated:
+
+#### Basic CRUD Routes
+
+| Method | Endpoint | Description | Required Permission |
+|--------|----------|-------------|---------------------|
+| GET | `/api/:model` | List resources with pagination | GET |
+| GET | `/api/:model/:id` | Get single resource by ID | GET |
+| POST | `/api/:model` | Create new resource | POST |
+| PUT | `/api/:model/:id` | Update resource by ID | PUT |
+| DELETE | `/api/:model/:id` | Delete resource by ID | DELETE |
+
+#### Nested Routes (for references)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/:parentModel/:parentId/:childModel` | Get child resources by parent ID |
+
+Example: `GET /api/users/507f1f77bcf86cd799439011/posts` returns all posts for that user.
+
+### API Usage Examples
+
+#### List Resources with Pagination
+
+```http
+GET /api/users?page=1&limit=10
+
+Response:
+{
+  "data": [
+    { "id": "507f...", "name": "John", "email": "john@example.com", "age": 30 }
+  ],
+  "pagination": {
+    "total": 100,
+    "page": 1,
+    "limit": 10,
+    "pages": 10
+  }
+}
+```
+
+#### Filter Resources
+
+```http
+GET /api/users?age=30&name=John
+```
+
+Any query parameter not in the reserved list (page, limit, sort, search, populate) is treated as a filter.
+
+#### Sort Resources
+
+```http
+GET /api/users?sort={"createdAt":-1}
+GET /api/users?sort={"age":1,"name":-1}
+```
+
+Sort parameter accepts JSON string with field names and direction (1 for ascending, -1 for descending).
+
+#### Search Resources
+
+```http
+GET /api/users?search=john
+```
+
+Searches across all String-type fields using case-insensitive regex matching.
+
+#### Populate References
+
+```http
+GET /api/posts?populate=userId
+GET /api/posts/507f1f77bcf86cd799439011?populate=userId
+```
+
+Populate parameter accepts a field name or array of field names to populate referenced documents.
+
+#### Get Single Resource
+
+```http
+GET /api/users/507f1f77bcf86cd799439011
+
+Response:
+{
+  "id": "507f1f77bcf86cd799439011",
+  "name": "John Doe",
+  "email": "john@example.com",
+  "age": 30
+}
+```
+
+#### Create Resource
+
+```http
+POST /api/users
+Content-Type: application/json
+
+{
+  "name": "Jane Doe",
+  "email": "jane@example.com",
+  "age": 25
+}
+
+Response:
+{
+  "id": "507f1f77bcf86cd799439012",
+  "name": "Jane Doe",
+  "email": "jane@example.com",
+  "age": 25
+}
+```
+
+#### Update Resource
+
+```http
+PUT /api/users/507f1f77bcf86cd799439011
+Content-Type: application/json
+
+{
+  "name": "John Updated",
+  "age": 31
+}
+
+Response:
+{
+  "id": "507f1f77bcf86cd799439011",
+  "name": "John Updated",
+  "email": "john@example.com",
+  "age": 31
+}
+```
+
+#### Delete Resource
+
+```http
+DELETE /api/users/507f1f77bcf86cd799439011
+
+Response:
+{
+  "success": true
+}
+```
+
+#### Nested Routes
+
+```http
+GET /api/users/507f1f77bcf86cd799439011/posts?page=1&limit=5
+
+Response:
+{
+  "data": [
+    { "id": "507f...", "title": "My Post", "content": "...", "userId": "507f..." }
+  ],
+  "pagination": {
+    "total": 15,
+    "page": 1,
+    "limit": 5,
+    "pages": 3
+  }
+}
+```
+
+### Error Responses
+
+All errors follow a consistent format:
+
+```javascript
+{
+  "error": "ErrorType",
+  "message": "Human-readable error message",
+  "details": [] // Optional, present for validation errors
+}
+```
+
+**Common Error Types**:
+
+| Status | Error Type | Description |
+|--------|------------|-------------|
+| 400 | ValidationError | Mongoose validation failed |
+| 400 | InvalidId | Invalid MongoDB ObjectId format |
+| 404 | NotFound | Resource not found |
+| 409 | DuplicateError | Unique constraint violation |
+| 500 | InternalError | Server error |
+
+**Validation Error Example**:
+```json
+{
+  "error": "ValidationError",
+  "message": "Invalid data provided",
+  "details": [
+    {
+      "field": "email",
+      "message": "Email is required"
+    }
+  ]
+}
+```
+
+### Common Use Cases
+
+#### Read-Only API
+
+```javascript
+fastify.register(fastCrudApi, {
+  models: [User, Post],
+  methods: {
+    users: ['GET'],
+    posts: ['GET']
+  }
+});
+```
+
+#### Public Read, Authenticated Write
+
+```javascript
+// Public routes
+fastify.register(fastCrudApi, {
+  prefix: '/api/public',
+  models: [Post],
+  methods: {
+    posts: ['GET']
+  }
+});
+
+// Admin routes (add authentication middleware separately)
+fastify.register(fastCrudApi, {
+  prefix: '/api/admin',
+  models: [Post, User],
+  methods: {
+    posts: ['GET', 'POST', 'PUT', 'DELETE'],
+    users: ['GET', 'POST', 'PUT', 'DELETE']
+  }
+});
+```
+
+#### Selective Method Access
+
+```javascript
+fastify.register(fastCrudApi, {
+  models: [User, Post, Comment],
+  methods: {
+    users: ['GET', 'POST'],           // Can read and create users
+    posts: ['GET', 'POST', 'PUT'],    // Can read, create, and update posts
+    comments: ['GET', 'DELETE']       // Can read and delete comments
+  }
+});
+```
+
 ## Codebase Structure
 
 ```
