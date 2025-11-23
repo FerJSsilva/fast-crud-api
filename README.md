@@ -22,7 +22,8 @@ npm install @ferjssilva/fast-crud-api
 - 🔗 Reference population support
 - 📱 Nested routes for relationships
 - 🎯 Method restrictions per model
-- 🛠 Query building with filtering and sorting
+- � User-scoped resources with automatic filtering
+- �🛠 Query building with filtering and sorting
 - ⚡ MongoDB integration with proper document transformation
 - 🔄 Clean REST API endpoints
 - 🚨 Comprehensive error handling
@@ -49,7 +50,8 @@ fastify.register(fastCrudApi, {
     // Optional: restrict methods per model
     users: ['GET', 'POST', 'PUT', 'DELETE'],
     posts: ['GET', 'POST']
-  }
+  },
+  userScoped: ['posts'] // Optional: automatically filter resources by userId
 })
 ```
 
@@ -100,6 +102,79 @@ DELETE /api/users/:id
 GET /api/users/:userId/posts
 ```
 
+### User-Scoped Resources
+
+Automatically filter and secure resources by user ID. Perfect for multi-tenant applications where users should only access their own data.
+
+```javascript
+fastify.register(fastCrudApi, {
+  prefix: '/api',
+  models: [User, Post, UserHabit],
+  userScoped: ['user-habits'] // Resources that require user isolation
+})
+```
+
+**How it works:**
+
+1. **Authentication Required**: User-scoped resources require `request.userId` to be set (typically by an authentication middleware)
+
+2. **Automatic Filtering**: 
+   - GET requests automatically filter by `userId`
+   - POST requests automatically inject `userId` into new documents
+   - PUT/DELETE requests verify ownership atomically
+
+3. **Security**:
+   - Users cannot access other users' data
+   - Users cannot modify `userId` on their resources
+   - Ownership checks prevent TOCTOU vulnerabilities
+
+**Example with Authentication:**
+
+```javascript
+// Authentication middleware to set request.userId
+fastify.addHook('preHandler', async (request, reply) => {
+  const token = request.headers.authorization?.split(' ')[1];
+  const user = await verifyToken(token);
+  
+  if (user) {
+    request.userId = user.id; // Set userId for user-scoped resources
+  }
+});
+
+// User-scoped resources
+fastify.register(fastCrudApi, {
+  prefix: '/api',
+  models: [UserHabit, UserProfile],
+  userScoped: ['user-habits', 'user-profiles']
+});
+```
+
+**Usage:**
+
+```http
+# List user's own habits (automatically filtered)
+GET /api/user-habits
+Authorization: Bearer <token>
+
+# Create habit (userId injected automatically)
+POST /api/user-habits
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{
+  "habitId": "exercise-daily",
+  "frequency": "daily"
+}
+
+# Update only if user owns the resource
+PUT /api/user-habits/:id
+Authorization: Bearer <token>
+
+# Delete only if user owns the resource
+DELETE /api/user-habits/:id
+Authorization: Bearer <token>
+```
+
 ### Response Format
 
 #### List Response
@@ -144,7 +219,8 @@ src/
 │   ├── document.js        # Document transformation utilities
 │   └── query.js           # Query building utilities
 ├── middleware/
-│   └── error-handler.js   # Error handling middleware
+│   ├── error-handler.js   # Error handling middleware
+│   └── user-scope.js      # User-scoped resource middleware
 ├── routes/
 │   ├── crud.js            # CRUD route handlers
 │   └── nested.js          # Nested route handlers
