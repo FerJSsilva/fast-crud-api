@@ -10,9 +10,10 @@ const { setupNestedRoutes } = require('./routes/nested');
  * @param {Array} options.models - Array of Mongoose models
  * @param {String} options.prefix - API prefix
  * @param {Object} options.methods - Allowed methods per model
+ * @param {Array} options.userScoped - Array of user-scoped resource names
  */
 async function createRoutes(fastify, options) {
-  const { models, prefix = '/api', methods = {} } = options;
+  const { models, prefix = '/api', methods = {}, userScoped = [] } = options;
 
   // Setup error handler
   setupErrorHandler(fastify);
@@ -21,10 +22,10 @@ async function createRoutes(fastify, options) {
   models.forEach(model => {
     const modelName = model.collection.name;
     const baseRoute = `${prefix}/${model.collection.name}`;
-    
+
     // Setup basic CRUD routes and get reference fields
-    const { referenceFields } = setupCrudRoutes(fastify, model, baseRoute, { methods });
-    
+    const { referenceFields } = setupCrudRoutes(fastify, model, baseRoute, { methods, userScoped });
+
     // Setup nested routes for references
     setupNestedRoutes(fastify, model, prefix, referenceFields, { methods });
   });
