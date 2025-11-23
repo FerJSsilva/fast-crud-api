@@ -68,8 +68,14 @@ describe('CRUD Routes', () => {
       populate: jest.fn().mockReturnThis(),
       exec: jest.fn().mockResolvedValue({ _id: 'mocked-id', name: 'Test' })
     });
+    modelMock.findOne = jest.fn().mockReturnValue({
+      populate: jest.fn().mockReturnThis(),
+      exec: jest.fn().mockResolvedValue({ _id: 'mocked-id', name: 'Test' })
+    });
     modelMock.findByIdAndUpdate = jest.fn().mockResolvedValue({ _id: 'mocked-id', name: 'Updated' });
+    modelMock.findOneAndUpdate = jest.fn().mockResolvedValue({ _id: 'mocked-id', name: 'Updated' });
     modelMock.findByIdAndDelete = jest.fn().mockResolvedValue({ _id: 'mocked-id' });
+    modelMock.findOneAndDelete = jest.fn().mockResolvedValue({ _id: 'mocked-id' });
     modelMock.countDocuments = jest.fn().mockResolvedValue(10);
 
     // Default options
@@ -140,10 +146,11 @@ describe('CRUD Routes', () => {
     
     // Execute the function again
     setupCrudRoutes(fastifyMock, modelMock, '/api/users', options);
-    
+
     // Get the handler for the first GET route (listing)
-    const listHandler = fastifyMock.get.mock.calls[0][1];
-    
+    const routeOptions = fastifyMock.get.mock.calls[0][1];
+    const listHandler = routeOptions.handler;
+
     // Call the handler with a request mock
     listHandler({ query: { search: 'test' } });
     
@@ -159,7 +166,8 @@ describe('CRUD Routes', () => {
 
   test('should implement GET route logic to list resources', async () => {
     // Get the handler for the first GET route (listing)
-    const listHandler = fastifyMock.get.mock.calls[0][1];
+    const routeOptions = fastifyMock.get.mock.calls[0][1];
+    const listHandler = routeOptions.handler;
     
     // Request mock for listing with various parameters
     const request = {
@@ -207,7 +215,8 @@ describe('CRUD Routes', () => {
 
   test('should implement GET route logic to retrieve a single resource', async () => {
     // Get the handler for the second GET route (single resource)
-    const getHandler = fastifyMock.get.mock.calls[1][1];
+    const routeOptions = fastifyMock.get.mock.calls[1][1];
+    const getHandler = routeOptions.handler;
     
     // Request and reply mock for getting a specific resource
     const request = {
@@ -239,7 +248,8 @@ describe('CRUD Routes', () => {
     });
     
     // Get the handler for the single resource GET route
-    const getHandler = fastifyMock.get.mock.calls[1][1];
+    const routeOptions = fastifyMock.get.mock.calls[1][1];
+    const getHandler = routeOptions.handler;
     
     // Request and reply mock
     const request = {
@@ -264,7 +274,8 @@ describe('CRUD Routes', () => {
 
   test('should implement POST route logic to create a resource', async () => {
     // Get the POST route handler
-    const postHandler = fastifyMock.post.mock.calls[0][1];
+    const routeOptions = fastifyMock.post.mock.calls[0][1];
+    const postHandler = routeOptions.handler;
     
     // Request mock
     const request = {
@@ -285,7 +296,8 @@ describe('CRUD Routes', () => {
 
   test('should handle errors during saving in POST route', async () => {
     // Get the POST route handler
-    const postHandler = fastifyMock.post.mock.calls[0][1];
+    const routeOptions = fastifyMock.post.mock.calls[0][1];
+    const postHandler = routeOptions.handler;
     
     // Request mock
     const request = {
@@ -311,7 +323,8 @@ describe('CRUD Routes', () => {
 
   test('should implement PUT route logic to update a resource', async () => {
     // Get the PUT route handler
-    const putHandler = fastifyMock.put.mock.calls[0][1];
+    const routeOptions = fastifyMock.put.mock.calls[0][1];
+    const putHandler = routeOptions.handler;
     
     // Request and reply mock
     const request = {
@@ -341,9 +354,10 @@ describe('CRUD Routes', () => {
   test('should return 404 when resource is not found on PUT route', async () => {
     // Configure findByIdAndUpdate to return null (resource not found)
     modelMock.findByIdAndUpdate.mockResolvedValue(null);
-    
+
     // Get the PUT route handler
-    const putHandler = fastifyMock.put.mock.calls[0][1];
+    const routeOptions = fastifyMock.put.mock.calls[0][1];
+    const putHandler = routeOptions.handler;
     
     // Request and reply mock
     const request = {
@@ -368,7 +382,8 @@ describe('CRUD Routes', () => {
 
   test('should implement DELETE route logic to remove a resource', async () => {
     // Get the DELETE route handler
-    const deleteHandler = fastifyMock.delete.mock.calls[0][1];
+    const routeOptions = fastifyMock.delete.mock.calls[0][1];
+    const deleteHandler = routeOptions.handler;
     
     // Request and reply mock
     const request = {
@@ -392,9 +407,10 @@ describe('CRUD Routes', () => {
   test('should return 404 when resource is not found on DELETE route', async () => {
     // Configure findByIdAndDelete to return null (resource not found)
     modelMock.findByIdAndDelete.mockResolvedValue(null);
-    
+
     // Get the DELETE route handler
-    const deleteHandler = fastifyMock.delete.mock.calls[0][1];
+    const routeOptions = fastifyMock.delete.mock.calls[0][1];
+    const deleteHandler = routeOptions.handler;
     
     // Request and reply mock
     const request = {
@@ -418,7 +434,8 @@ describe('CRUD Routes', () => {
 
   test('should handle GET for single resource without populate', async () => {
     // Get the single resource GET route handler
-    const getHandler = fastifyMock.get.mock.calls[1][1];
+    const routeOptions = fastifyMock.get.mock.calls[1][1];
+    const getHandler = routeOptions.handler;
     
     // Request and reply mock without populate parameter
     const request = {
@@ -440,7 +457,8 @@ describe('CRUD Routes', () => {
 
   test('should handle populate as array in GET route for single resource', async () => {
     // Get the second GET route handler (single resource)
-    const getHandler = fastifyMock.get.mock.calls[1][1];
+    const routeOptions = fastifyMock.get.mock.calls[1][1];
+    const getHandler = routeOptions.handler;
     
     // Request and reply mock with populate as array
     const request = {
@@ -503,7 +521,8 @@ describe('CRUD Routes', () => {
 
   test('should use default pagination and sorting values in GET listing route', async () => {
     // Get the first GET route handler (listing)
-    const listHandler = fastifyMock.get.mock.calls[0][1];
+    const routeOptions = fastifyMock.get.mock.calls[0][1];
+    const listHandler = routeOptions.handler;
     
     // Request mock with empty query (using default values)
     const request = {
@@ -530,7 +549,8 @@ describe('CRUD Routes', () => {
 
   test('should handle errors during query execution in GET listing route', async () => {
     // Get the first GET route handler (listing)
-    const listHandler = fastifyMock.get.mock.calls[0][1];
+    const routeOptions = fastifyMock.get.mock.calls[0][1];
+    const listHandler = routeOptions.handler;
     
     // Request mock
     const request = {

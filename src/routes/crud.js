@@ -1,6 +1,7 @@
 const { transformDocument } = require('../utils/document');
 const { buildQuery } = require('../utils/query');
 const { isMethodAllowed } = require('../validators/method');
+const { createUserScopeHandler } = require('../middleware/user-scope');
 
 /**
  * Setup basic CRUD routes for a model
@@ -9,10 +10,14 @@ const { isMethodAllowed } = require('../validators/method');
  * @param {String} baseRoute - Base route path
  * @param {Object} options - Route options
  * @param {Object} options.methods - Allowed methods per model
+ * @param {Array} options.userScoped - Array of user-scoped resource names
  */
 function setupCrudRoutes(fastify, model, baseRoute, options = {}) {
-  const { methods = {} } = options;
+  const { methods = {}, userScoped = [] } = options;
   const modelName = model.collection.name;
+
+  // Create user scope handler if applicable
+  const userScopeHandler = createUserScopeHandler(model, modelName, userScoped);
   
   // Get searchable fields from schema
   const searchableFields = Object.keys(model.schema.paths).filter(
@@ -27,127 +32,211 @@ function setupCrudRoutes(fastify, model, baseRoute, options = {}) {
 
   // List route (GET /api/resource)
   if (isMethodAllowed(modelName, 'GET', methods)) {
-    fastify.get(baseRoute, async (request) => {
-      const {
-        page = 1,
-        limit = 10,
-        sort,
-        search,
-        populate,
-        ...filters
-      } = request.query;
+    const routeOptions = {
+      preHandler: userScopeHandler || undefined,
+      handler: async (request) => {
+        const {
+          page = 1,
+          limit = 10,
+          sort,
+          search,
+          populate,
+          ...filters
+        } = request.query;
 
-      // Convert string values to ObjectId for reference fields
-      referenceFields.forEach(field => {
-        if (filters[field]) {
-          filters[field] = model.schema.paths[field].cast(filters[field]);
-        }
-      });
+        // Convert string values to ObjectId for reference fields
+        referenceFields.forEach(field => {
+          if (filters[field]) {
+            filters[field] = model.schema.paths[field].cast(filters[field]);
+          }
+        });
 
-      const sortQuery = sort ? JSON.parse(sort) : { _id: -1 };
-      
-      const query = buildQuery(model, filters, {
-        page: parseInt(page),
-        limit: parseInt(limit),
-        sort: sortQuery,
-        search,
-        searchFields: searchableFields,
-        populate
-      });
+        const sortQuery = sort ? JSON.parse(sort) : { _id: -1 };
 
-      const [data, total] = await Promise.all([
-        query.exec(),
-        model.countDocuments(filters)
-      ]);
-
-      return {
-        data: data.map(doc => transformDocument(doc)),
-        pagination: {
-          total,
+        const query = buildQuery(model, filters, {
           page: parseInt(page),
           limit: parseInt(limit),
-          pages: Math.ceil(total / limit)
-        }
-      };
-    });
+          sort: sortQuery,
+          search,
+          searchFields: searchableFields,
+          populate
+        });
+
+        const [data, total] = await Promise.all([
+          query.exec(),
+          model.countDocuments(filters)
+        ]);
+
+        return {
+          data: data.map(doc => transformDocument(doc)),
+          pagination: {
+            total,
+            page: parseInt(page),
+            limit: parseInt(limit),
+            pages: Math.ceil(total / limit)
+          }
+        };
+      }
+    };
+
+    fastify.get(baseRoute, routeOptions);
 
     // Get single resource (GET /api/resource/:id)
-    fastify.get(`${baseRoute}/:id`, async (request, reply) => {
-      const { id } = request.params;
-      const { populate } = request.query;
+    const getSingleRouteOptions = {
+      preHandler: userScopeHandler || undefined,
+      handler: async (request, reply) => {
+        const { id } = request.params;
+        const { populate } = request.query;
 
-      let query = model.findById(id);
+        let query;
 
-      if (populate) {
-        const populateFields = Array.isArray(populate) ? populate : [populate];
-        populateFields.forEach(field => {
-          query = query.populate(field);
-        });
+        // For user-scoped resources, MUST have userId (fail closed)
+        if (userScopeHandler) {
+          if (!request.userId) {
+            // Defense in depth: preHandler should catch this, but fail closed
+            reply.code(401).send({
+              error: 'Unauthorized',
+              message: 'Authentication required'
+            });
+            return;
+          }
+          // Atomic query with userId filter
+          query = model.findOne({ _id: id, userId: request.userId });
+        } else {
+          // Non-user-scoped resources use standard findById
+          query = model.findById(id);
+        }
+
+        if (populate) {
+          const populateFields = Array.isArray(populate) ? populate : [populate];
+          populateFields.forEach(field => {
+            query = query.populate(field);
+          });
+        }
+
+        const doc = await query.exec();
+
+        if (!doc) {
+          reply.code(404).send({
+            error: 'NotFound',
+            message: 'Resource not found'
+          });
+          return;
+        }
+
+        return transformDocument(doc);
       }
+    };
 
-      const doc = await query.exec();
-
-      if (!doc) {
-        reply.code(404).send({
-          error: 'NotFound',
-          message: 'Resource not found'
-        });
-        return;
-      }
-
-      return transformDocument(doc);
-    });
+    fastify.get(`${baseRoute}/:id`, getSingleRouteOptions);
   }
 
   // Create resource (POST /api/resource)
   if (isMethodAllowed(modelName, 'POST', methods)) {
-    fastify.post(baseRoute, async (request) => {
-      const doc = new model(request.body);
-      await doc.save();
-      return transformDocument(doc);
-    });
+    const postRouteOptions = {
+      preHandler: userScopeHandler || undefined,
+      handler: async (request) => {
+        const doc = new model(request.body);
+        await doc.save();
+        return transformDocument(doc);
+      }
+    };
+
+    fastify.post(baseRoute, postRouteOptions);
   }
 
   // Update resource (PUT /api/resource/:id)
   if (isMethodAllowed(modelName, 'PUT', methods)) {
-    fastify.put(`${baseRoute}/:id`, async (request, reply) => {
-      const { id } = request.params;
-      
-      const doc = await model.findByIdAndUpdate(
-        id,
-        request.body,
-        { new: true, runValidators: true }
-      );
+    const putRouteOptions = {
+      preHandler: userScopeHandler || undefined,
+      handler: async (request, reply) => {
+        const { id } = request.params;
 
-      if (!doc) {
-        reply.code(404).send({
-          error: 'NotFound',
-          message: 'Resource not found'
-        });
-        return;
+        let doc;
+
+        // For user-scoped resources, MUST have userId (fail closed)
+        if (userScopeHandler) {
+          if (!request.userId) {
+            // Defense in depth: preHandler should catch this, but fail closed
+            reply.code(401).send({
+              error: 'Unauthorized',
+              message: 'Authentication required'
+            });
+            return;
+          }
+          // Atomic update: only updates if BOTH id AND userId match
+          doc = await model.findOneAndUpdate(
+            { _id: id, userId: request.userId },
+            request.body,
+            { new: true, runValidators: true }
+          );
+        } else {
+          // Non-user-scoped resources use standard findByIdAndUpdate
+          doc = await model.findByIdAndUpdate(
+            id,
+            request.body,
+            { new: true, runValidators: true }
+          );
+        }
+
+        if (!doc) {
+          // Could be 404 (not found) or 403 (found but wrong userId for user-scoped)
+          // For security, we return 404 to not leak existence of resources
+          reply.code(404).send({
+            error: 'NotFound',
+            message: 'Resource not found'
+          });
+          return;
+        }
+
+        return transformDocument(doc);
       }
+    };
 
-      return transformDocument(doc);
-    });
+    fastify.put(`${baseRoute}/:id`, putRouteOptions);
   }
 
   // Delete resource (DELETE /api/resource/:id)
   if (isMethodAllowed(modelName, 'DELETE', methods)) {
-    fastify.delete(`${baseRoute}/:id`, async (request, reply) => {
-      const { id } = request.params;
-      
-      const doc = await model.findByIdAndDelete(id);
+    const deleteRouteOptions = {
+      preHandler: userScopeHandler || undefined,
+      handler: async (request, reply) => {
+        const { id } = request.params;
 
-      if (!doc) {
-        reply.code(404).send({
-          error: 'NotFound',
-          message: 'Resource not found'
-        });
-        return;
+        let doc;
+
+        // For user-scoped resources, MUST have userId (fail closed)
+        if (userScopeHandler) {
+          if (!request.userId) {
+            // Defense in depth: preHandler should catch this, but fail closed
+            reply.code(401).send({
+              error: 'Unauthorized',
+              message: 'Authentication required'
+            });
+            return;
+          }
+          // Atomic delete: only deletes if BOTH id AND userId match
+          doc = await model.findOneAndDelete({ _id: id, userId: request.userId });
+        } else {
+          // Non-user-scoped resources use standard findByIdAndDelete
+          doc = await model.findByIdAndDelete(id);
+        }
+
+        if (!doc) {
+          // Could be 404 (not found) or 403 (found but wrong userId for user-scoped)
+          // For security, we return 404 to not leak existence of resources
+          reply.code(404).send({
+            error: 'NotFound',
+            message: 'Resource not found'
+          });
+          return;
+        }
+
+        return { success: true };
       }
+    };
 
-      return { success: true };
-    });
+    fastify.delete(`${baseRoute}/:id`, deleteRouteOptions);
   }
   
   return { referenceFields }; // Return for use in nested routes
