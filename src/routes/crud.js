@@ -88,7 +88,15 @@ function setupCrudRoutes(fastify, model, baseRoute, options = {}) {
         const { id } = request.params;
         const { populate } = request.query;
 
-        let query = model.findById(id);
+        let query;
+
+        // For user-scoped resources, use atomic query with userId filter
+        if (userScopeHandler && request.userId) {
+          query = model.findOne({ _id: id, userId: request.userId });
+        } else {
+          // For non-user-scoped resources, use standard findById
+          query = model.findById(id);
+        }
 
         if (populate) {
           const populateFields = Array.isArray(populate) ? populate : [populate];
@@ -135,33 +143,28 @@ function setupCrudRoutes(fastify, model, baseRoute, options = {}) {
       handler: async (request, reply) => {
         const { id } = request.params;
 
-        // For user-scoped resources, verify ownership before update
-        if (userScopeHandler && request.userId) {
-          const existingDoc = await model.findById(id);
-          if (!existingDoc) {
-            reply.code(404).send({
-              error: 'NotFound',
-              message: 'Resource not found'
-            });
-            return;
-          }
+        let doc;
 
-          if (existingDoc.userId !== request.userId) {
-            reply.code(403).send({
-              error: 'Forbidden',
-              message: 'Cannot modify other users\' data'
-            });
-            return;
-          }
+        // For user-scoped resources, use atomic update with userId filter
+        if (userScopeHandler && request.userId) {
+          // Atomic update: only updates if BOTH id AND userId match
+          doc = await model.findOneAndUpdate(
+            { _id: id, userId: request.userId },
+            request.body,
+            { new: true, runValidators: true }
+          );
+        } else {
+          // For non-user-scoped resources, use standard findByIdAndUpdate
+          doc = await model.findByIdAndUpdate(
+            id,
+            request.body,
+            { new: true, runValidators: true }
+          );
         }
 
-        const doc = await model.findByIdAndUpdate(
-          id,
-          request.body,
-          { new: true, runValidators: true }
-        );
-
         if (!doc) {
+          // Could be 404 (not found) or 403 (found but wrong userId for user-scoped)
+          // For security, we return 404 to not leak existence of resources
           reply.code(404).send({
             error: 'NotFound',
             message: 'Resource not found'
@@ -183,9 +186,20 @@ function setupCrudRoutes(fastify, model, baseRoute, options = {}) {
       handler: async (request, reply) => {
         const { id } = request.params;
 
-        const doc = await model.findByIdAndDelete(id);
+        let doc;
+
+        // For user-scoped resources, use atomic delete with userId filter
+        if (userScopeHandler && request.userId) {
+          // Atomic delete: only deletes if BOTH id AND userId match
+          doc = await model.findOneAndDelete({ _id: id, userId: request.userId });
+        } else {
+          // For non-user-scoped resources, use standard findByIdAndDelete
+          doc = await model.findByIdAndDelete(id);
+        }
 
         if (!doc) {
+          // Could be 404 (not found) or 403 (found but wrong userId for user-scoped)
+          // For security, we return 404 to not leak existence of resources
           reply.code(404).send({
             error: 'NotFound',
             message: 'Resource not found'

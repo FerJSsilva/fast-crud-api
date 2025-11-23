@@ -89,8 +89,14 @@ describe('CRUD Routes - User Scoped', () => {
       populate: jest.fn().mockReturnThis(),
       exec: jest.fn().mockResolvedValue({ _id: 'habit1', userId: 'auth0|123', habitId: 'habit1' })
     });
+    modelMock.findOne = jest.fn().mockReturnValue({
+      populate: jest.fn().mockReturnThis(),
+      exec: jest.fn().mockResolvedValue({ _id: 'habit1', userId: 'auth0|123', habitId: 'habit1' })
+    });
     modelMock.findByIdAndUpdate = jest.fn().mockResolvedValue({ _id: 'habit1', userId: 'auth0|123', habitId: 'habit1' });
+    modelMock.findOneAndUpdate = jest.fn().mockResolvedValue({ _id: 'habit1', userId: 'auth0|123', habitId: 'habit1' });
     modelMock.findByIdAndDelete = jest.fn().mockResolvedValue({ _id: 'habit1', userId: 'auth0|123' });
+    modelMock.findOneAndDelete = jest.fn().mockResolvedValue({ _id: 'habit1', userId: 'auth0|123' });
     modelMock.countDocuments = jest.fn().mockResolvedValue(5);
 
     // Default options with user-scoped resources
@@ -358,11 +364,11 @@ describe('CRUD Routes - User Scoped', () => {
       expect(reply.code).not.toHaveBeenCalled();
     });
 
-    test('should verify ownership before updating', async () => {
-      modelMock.findById.mockResolvedValue({
+    test('should atomically verify ownership and update', async () => {
+      modelMock.findOneAndUpdate.mockResolvedValue({
         _id: 'habit1',
         userId: 'auth0|123',
-        habitId: 'habit1'
+        habitId: 'habit2'
       });
 
       const request = {
@@ -379,16 +385,19 @@ describe('CRUD Routes - User Scoped', () => {
       await putRoutePreHandler(request, reply);
       const result = await putRouteHandler(request, reply);
 
-      expect(modelMock.findById).toHaveBeenCalledWith('habit1');
+      // Should use atomic findOneAndUpdate with both _id and userId
+      expect(modelMock.findOneAndUpdate).toHaveBeenCalledWith(
+        { _id: 'habit1', userId: 'auth0|123' },
+        { habitId: 'habit2', userId: 'auth0|123' },
+        { new: true, runValidators: true }
+      );
       expect(result).toHaveProperty('id');
     });
 
-    test('should return 403 when trying to update other users\' resource', async () => {
-      modelMock.findById.mockResolvedValue({
-        _id: 'habit1',
-        userId: 'auth0|456',
-        habitId: 'habit1'
-      });
+    test('should return 404 when trying to update other users\' resource (atomic check)', async () => {
+      // When trying to update someone else's resource, findOneAndUpdate returns null
+      // because the query { _id, userId } won't match
+      modelMock.findOneAndUpdate.mockResolvedValue(null);
 
       const request = {
         method: 'PUT',
@@ -404,10 +413,11 @@ describe('CRUD Routes - User Scoped', () => {
       await putRoutePreHandler(request, reply);
       await putRouteHandler(request, reply);
 
-      expect(reply.code).toHaveBeenCalledWith(403);
+      // Returns 404 instead of 403 to not leak resource existence
+      expect(reply.code).toHaveBeenCalledWith(404);
       expect(reply.send).toHaveBeenCalledWith({
-        error: 'Forbidden',
-        message: 'Cannot modify other users\' data'
+        error: 'NotFound',
+        message: 'Resource not found'
       });
     });
   });
@@ -433,8 +443,25 @@ describe('CRUD Routes - User Scoped', () => {
       expect(reply.code).toHaveBeenCalledWith(401);
     });
 
-    test('should return 404 when resource not found in preHandler', async () => {
-      modelMock.findById.mockResolvedValue(null);
+    test('should pass through preHandler when authenticated', async () => {
+      const request = {
+        method: 'DELETE',
+        userId: 'auth0|123',
+        params: { id: 'habit1' }
+      };
+      const reply = {
+        code: jest.fn().mockReturnThis(),
+        send: jest.fn().mockReturnThis()
+      };
+
+      await deleteRoutePreHandler(request, reply);
+
+      // PreHandler should not call reply - ownership is checked atomically in the route handler
+      expect(reply.code).not.toHaveBeenCalled();
+    });
+
+    test('should return 404 when resource not found (atomic check in handler)', async () => {
+      modelMock.findOneAndDelete.mockResolvedValue(null);
 
       const request = {
         method: 'DELETE',
@@ -447,6 +474,7 @@ describe('CRUD Routes - User Scoped', () => {
       };
 
       await deleteRoutePreHandler(request, reply);
+      await deleteRouteHandler(request, reply);
 
       expect(reply.code).toHaveBeenCalledWith(404);
       expect(reply.send).toHaveBeenCalledWith({
@@ -455,12 +483,10 @@ describe('CRUD Routes - User Scoped', () => {
       });
     });
 
-    test('should return 403 when trying to delete other users\' resource', async () => {
-      modelMock.findById.mockResolvedValue({
-        _id: 'habit1',
-        userId: 'auth0|456',
-        habitId: 'habit1'
-      });
+    test('should return 404 when trying to delete other users\' resource (atomic check)', async () => {
+      // When trying to delete someone else's resource, findOneAndDelete returns null
+      // because the query { _id, userId } won't match
+      modelMock.findOneAndDelete.mockResolvedValue(null);
 
       const request = {
         method: 'DELETE',
@@ -473,16 +499,18 @@ describe('CRUD Routes - User Scoped', () => {
       };
 
       await deleteRoutePreHandler(request, reply);
+      await deleteRouteHandler(request, reply);
 
-      expect(reply.code).toHaveBeenCalledWith(403);
+      // Returns 404 instead of 403 to not leak resource existence
+      expect(reply.code).toHaveBeenCalledWith(404);
       expect(reply.send).toHaveBeenCalledWith({
-        error: 'Forbidden',
-        message: 'Cannot delete other users\' data'
+        error: 'NotFound',
+        message: 'Resource not found'
       });
     });
 
-    test('should allow deletion when user owns the resource', async () => {
-      modelMock.findById.mockResolvedValue({
+    test('should atomically verify ownership and delete when user owns the resource', async () => {
+      modelMock.findOneAndDelete.mockResolvedValue({
         _id: 'habit1',
         userId: 'auth0|123',
         habitId: 'habit1'
@@ -501,7 +529,11 @@ describe('CRUD Routes - User Scoped', () => {
       await deleteRoutePreHandler(request, reply);
       const result = await deleteRouteHandler(request, reply);
 
-      expect(modelMock.findById).toHaveBeenCalledWith('habit1');
+      // Should use atomic findOneAndDelete with both _id and userId
+      expect(modelMock.findOneAndDelete).toHaveBeenCalledWith({
+        _id: 'habit1',
+        userId: 'auth0|123'
+      });
       expect(result).toEqual({ success: true });
     });
   });

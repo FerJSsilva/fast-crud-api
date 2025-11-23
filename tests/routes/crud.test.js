@@ -68,8 +68,14 @@ describe('CRUD Routes', () => {
       populate: jest.fn().mockReturnThis(),
       exec: jest.fn().mockResolvedValue({ _id: 'mocked-id', name: 'Test' })
     });
+    modelMock.findOne = jest.fn().mockReturnValue({
+      populate: jest.fn().mockReturnThis(),
+      exec: jest.fn().mockResolvedValue({ _id: 'mocked-id', name: 'Test' })
+    });
     modelMock.findByIdAndUpdate = jest.fn().mockResolvedValue({ _id: 'mocked-id', name: 'Updated' });
+    modelMock.findOneAndUpdate = jest.fn().mockResolvedValue({ _id: 'mocked-id', name: 'Updated' });
     modelMock.findByIdAndDelete = jest.fn().mockResolvedValue({ _id: 'mocked-id' });
+    modelMock.findOneAndDelete = jest.fn().mockResolvedValue({ _id: 'mocked-id' });
     modelMock.countDocuments = jest.fn().mockResolvedValue(10);
 
     // Default options

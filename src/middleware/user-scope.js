@@ -73,34 +73,13 @@ function createUserScopeHandler(model, modelName, userScopedResources = []) {
       // Automatically inject userId (will be used in the update)
       request.body.userId = request.userId;
 
-      // Additionally, we need to verify ownership before update
-      // This will be checked in the route handler by fetching the record first
-      request.userScopeVerify = true;
+      // Note: Ownership verification is handled atomically in the route handler
+      // to prevent race conditions (TOCTOU vulnerabilities)
     }
 
     // Handle DELETE requests
-    if (method === 'DELETE') {
-      // Fetch the record to verify ownership
-      const { id } = request.params;
-      const doc = await model.findById(id);
-
-      if (!doc) {
-        reply.code(404).send({
-          error: 'NotFound',
-          message: 'Resource not found'
-        });
-        return;
-      }
-
-      // Verify ownership
-      if (doc.userId !== request.userId) {
-        reply.code(403).send({
-          error: 'Forbidden',
-          message: 'Cannot delete other users\' data'
-        });
-        return;
-      }
-    }
+    // Note: Ownership verification is handled atomically in the route handler
+    // to prevent race conditions. No additional checks needed here.
   };
 }
 

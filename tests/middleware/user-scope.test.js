@@ -204,7 +204,7 @@ describe('User Scope Middleware', () => {
         });
       });
 
-      test('should inject userId into body and set verify flag when authenticated', async () => {
+      test('should inject userId into body when authenticated', async () => {
         const handler = createUserScopeHandler(modelMock, 'user-habits', ['user-habits']);
         requestMock = {
           method: 'PUT',
@@ -215,7 +215,6 @@ describe('User Scope Middleware', () => {
         await handler(requestMock, replyMock);
 
         expect(requestMock.body.userId).toBe('auth0|123');
-        expect(requestMock.userScopeVerify).toBe(true);
         expect(replyMock.code).not.toHaveBeenCalled();
       });
 
@@ -251,9 +250,7 @@ describe('User Scope Middleware', () => {
         });
       });
 
-      test('should return 404 when resource not found', async () => {
-        modelMock.findById.mockResolvedValue(null);
-
+      test('should pass through when authenticated (ownership checked atomically in handler)', async () => {
         const handler = createUserScopeHandler(modelMock, 'user-habits', ['user-habits']);
         requestMock = {
           method: 'DELETE',
@@ -263,53 +260,7 @@ describe('User Scope Middleware', () => {
 
         await handler(requestMock, replyMock);
 
-        expect(modelMock.findById).toHaveBeenCalledWith('507f1f77bcf86cd799439011');
-        expect(replyMock.code).toHaveBeenCalledWith(404);
-        expect(replyMock.send).toHaveBeenCalledWith({
-          error: 'NotFound',
-          message: 'Resource not found'
-        });
-      });
-
-      test('should return 403 when user tries to delete other users\' data', async () => {
-        modelMock.findById.mockResolvedValue({
-          userId: 'auth0|456',
-          habitId: 'habit1'
-        });
-
-        const handler = createUserScopeHandler(modelMock, 'user-habits', ['user-habits']);
-        requestMock = {
-          method: 'DELETE',
-          userId: 'auth0|123',
-          params: { id: '507f1f77bcf86cd799439011' }
-        };
-
-        await handler(requestMock, replyMock);
-
-        expect(modelMock.findById).toHaveBeenCalledWith('507f1f77bcf86cd799439011');
-        expect(replyMock.code).toHaveBeenCalledWith(403);
-        expect(replyMock.send).toHaveBeenCalledWith({
-          error: 'Forbidden',
-          message: 'Cannot delete other users\' data'
-        });
-      });
-
-      test('should allow deletion when user owns the resource', async () => {
-        modelMock.findById.mockResolvedValue({
-          userId: 'auth0|123',
-          habitId: 'habit1'
-        });
-
-        const handler = createUserScopeHandler(modelMock, 'user-habits', ['user-habits']);
-        requestMock = {
-          method: 'DELETE',
-          userId: 'auth0|123',
-          params: { id: '507f1f77bcf86cd799439011' }
-        };
-
-        await handler(requestMock, replyMock);
-
-        expect(modelMock.findById).toHaveBeenCalledWith('507f1f77bcf86cd799439011');
+        // PreHandler should not call reply - ownership is checked atomically in the route handler
         expect(replyMock.code).not.toHaveBeenCalled();
         expect(replyMock.send).not.toHaveBeenCalled();
       });
