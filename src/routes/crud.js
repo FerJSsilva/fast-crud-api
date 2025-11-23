@@ -90,11 +90,20 @@ function setupCrudRoutes(fastify, model, baseRoute, options = {}) {
 
         let query;
 
-        // For user-scoped resources, use atomic query with userId filter
-        if (userScopeHandler && request.userId) {
+        // For user-scoped resources, MUST have userId (fail closed)
+        if (userScopeHandler) {
+          if (!request.userId) {
+            // Defense in depth: preHandler should catch this, but fail closed
+            reply.code(401).send({
+              error: 'Unauthorized',
+              message: 'Authentication required'
+            });
+            return;
+          }
+          // Atomic query with userId filter
           query = model.findOne({ _id: id, userId: request.userId });
         } else {
-          // For non-user-scoped resources, use standard findById
+          // Non-user-scoped resources use standard findById
           query = model.findById(id);
         }
 
@@ -145,8 +154,16 @@ function setupCrudRoutes(fastify, model, baseRoute, options = {}) {
 
         let doc;
 
-        // For user-scoped resources, use atomic update with userId filter
-        if (userScopeHandler && request.userId) {
+        // For user-scoped resources, MUST have userId (fail closed)
+        if (userScopeHandler) {
+          if (!request.userId) {
+            // Defense in depth: preHandler should catch this, but fail closed
+            reply.code(401).send({
+              error: 'Unauthorized',
+              message: 'Authentication required'
+            });
+            return;
+          }
           // Atomic update: only updates if BOTH id AND userId match
           doc = await model.findOneAndUpdate(
             { _id: id, userId: request.userId },
@@ -154,7 +171,7 @@ function setupCrudRoutes(fastify, model, baseRoute, options = {}) {
             { new: true, runValidators: true }
           );
         } else {
-          // For non-user-scoped resources, use standard findByIdAndUpdate
+          // Non-user-scoped resources use standard findByIdAndUpdate
           doc = await model.findByIdAndUpdate(
             id,
             request.body,
@@ -188,12 +205,20 @@ function setupCrudRoutes(fastify, model, baseRoute, options = {}) {
 
         let doc;
 
-        // For user-scoped resources, use atomic delete with userId filter
-        if (userScopeHandler && request.userId) {
+        // For user-scoped resources, MUST have userId (fail closed)
+        if (userScopeHandler) {
+          if (!request.userId) {
+            // Defense in depth: preHandler should catch this, but fail closed
+            reply.code(401).send({
+              error: 'Unauthorized',
+              message: 'Authentication required'
+            });
+            return;
+          }
           // Atomic delete: only deletes if BOTH id AND userId match
           doc = await model.findOneAndDelete({ _id: id, userId: request.userId });
         } else {
-          // For non-user-scoped resources, use standard findByIdAndDelete
+          // Non-user-scoped resources use standard findByIdAndDelete
           doc = await model.findByIdAndDelete(id);
         }
 
