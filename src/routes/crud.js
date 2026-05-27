@@ -2,6 +2,7 @@ const { transformDocument } = require('../utils/document');
 const { buildQuery } = require('../utils/query');
 const { isMethodAllowed } = require('../validators/method');
 const { createUserScopeHandler } = require('../middleware/user-scope');
+const { sanitizeFilter, sanitizeSort, clampLimit } = require('../utils/sanitize');
 
 /**
  * Setup basic CRUD routes for a model
@@ -34,15 +35,19 @@ function setupCrudRoutes(fastify, model, baseRoute, options = {}) {
   if (isMethodAllowed(modelName, 'GET', methods)) {
     const routeOptions = {
       preHandler: userScopeHandler || undefined,
-      handler: async (request) => {
+      handler: async (request, reply) => {
         const {
           page = 1,
           limit = 10,
           sort,
           search,
           populate,
-          ...filters
+          ...rawFilters
         } = request.query;
+
+        // Strip Mongo operator-injection vectors ($ne, $where, dotted paths)
+        // from client-supplied filters before they reach the query.
+        const filters = sanitizeFilter(rawFilters);
 
         // Convert string values to ObjectId for reference fields
         referenceFields.forEach(field => {
@@ -51,11 +56,24 @@ function setupCrudRoutes(fastify, model, baseRoute, options = {}) {
           }
         });
 
-        const sortQuery = sort ? JSON.parse(sort) : { _id: -1 };
+        // Defensive sort parsing: invalid JSON answers 400, not a 500.
+        let sortQuery;
+        try {
+          sortQuery = sanitizeSort(sort);
+        } catch (err) {
+          reply.code(400).send({
+            error: 'BadRequest',
+            message: 'Invalid sort parameter: must be valid JSON'
+          });
+          return;
+        }
+
+        const safeLimit = clampLimit(limit);
+        const safePage = Math.max(parseInt(page, 10) || 1, 1);
 
         const query = buildQuery(model, filters, {
-          page: parseInt(page),
-          limit: parseInt(limit),
+          page: safePage,
+          limit: safeLimit,
           sort: sortQuery,
           search,
           searchFields: searchableFields,
@@ -71,9 +89,9 @@ function setupCrudRoutes(fastify, model, baseRoute, options = {}) {
           data: data.map(doc => transformDocument(doc)),
           pagination: {
             total,
-            page: parseInt(page),
-            limit: parseInt(limit),
-            pages: Math.ceil(total / limit)
+            page: safePage,
+            limit: safeLimit,
+            pages: Math.ceil(total / safeLimit)
           }
         };
       }

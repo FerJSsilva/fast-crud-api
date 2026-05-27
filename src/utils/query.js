@@ -11,6 +11,8 @@
  * @param {String|Array} options.populate - Fields to populate
  * @returns {Object} Mongoose query
  */
+const { escapeRegExp } = require('./sanitize');
+
 function buildQuery(model, filters = {}, options = {}) {
   const {
     page = 1,
@@ -25,8 +27,11 @@ function buildQuery(model, filters = {}, options = {}) {
 
   // Apply text search if provided
   if (search && searchFields.length > 0) {
+    // Escape regex metacharacters so the term matches literally and cannot
+    // trigger ReDoS or alter the pattern.
+    const safeSearch = escapeRegExp(search);
     const searchConditions = searchFields.map(field => ({
-      [field]: { $regex: search, $options: 'i' }
+      [field]: { $regex: safeSearch, $options: 'i' }
     }));
     query = query.or(searchConditions);
   }

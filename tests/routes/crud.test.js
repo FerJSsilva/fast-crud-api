@@ -211,6 +211,50 @@ describe('CRUD Routes', () => {
     expect(transformDocument).toHaveBeenCalled();
   });
 
+  test('should return 400 when sort is invalid JSON', async () => {
+    const routeOptions = fastifyMock.get.mock.calls[0][1];
+    const listHandler = routeOptions.handler;
+
+    const request = { query: { sort: 'not-json' } };
+    const reply = {
+      code: jest.fn().mockReturnThis(),
+      send: jest.fn().mockReturnThis()
+    };
+
+    await listHandler(request, reply);
+
+    expect(reply.code).toHaveBeenCalledWith(400);
+    expect(reply.send).toHaveBeenCalledWith({
+      error: 'BadRequest',
+      message: 'Invalid sort parameter: must be valid JSON'
+    });
+    expect(buildQuery).not.toHaveBeenCalled();
+  });
+
+  test('should strip Mongo operator injection from list filters', async () => {
+    const routeOptions = fastifyMock.get.mock.calls[0][1];
+    const listHandler = routeOptions.handler;
+
+    const request = {
+      query: { status: 'active', role: { $ne: 'admin' } }
+    };
+
+    await listHandler(request, {});
+
+    // The $ne operator must be gone before the filter reaches the query.
+    const [, filtersArg] = buildQuery.mock.calls[buildQuery.mock.calls.length - 1];
+    expect(filtersArg).toEqual(expect.objectContaining({ status: 'active', role: {} }));
+  });
+
+  test('should cap an oversized limit at the hard maximum', async () => {
+    const routeOptions = fastifyMock.get.mock.calls[0][1];
+    const listHandler = routeOptions.handler;
+
+    const result = await listHandler({ query: { limit: '999999' } }, {});
+
+    expect(result.pagination.limit).toBe(100);
+  });
+
   // Additional tests to improve coverage
 
   test('should implement GET route logic to retrieve a single resource', async () => {
