@@ -128,3 +128,35 @@ describe('Query Utilities', () => {
     });
   });
 });
+
+describe('Search and count helpers', () => {
+  const { buildSearchConditions, buildCountFilter } = require('../../src/utils/query');
+
+  test('buildSearchConditions escapes the term so it matches literally', () => {
+    const escaped = String.raw`a\.b\*`;
+    expect(buildSearchConditions('a.b*', ['title', 'body'])).toEqual([
+      { title: { $regex: escaped, $options: 'i' } },
+      { body: { $regex: escaped, $options: 'i' } }
+    ]);
+    expect(new RegExp(escaped).test('a.b*')).toBe(true);
+    expect(new RegExp(escaped).test('aXbbb')).toBe(false);
+  });
+
+  test('buildSearchConditions answers null when there is no term or no field', () => {
+    expect(buildSearchConditions('', ['title'])).toBeNull();
+    expect(buildSearchConditions('term')).toBeNull();
+  });
+
+  test('buildCountFilter adds the same search the page uses', () => {
+    expect(buildCountFilter({ status: 'open' }, { search: 'atlas', searchFields: ['title'] })).toEqual({
+      status: 'open',
+      $or: [{ title: { $regex: 'atlas', $options: 'i' } }]
+    });
+  });
+
+  test('buildCountFilter keeps the filters as they are without a search', () => {
+    const filters = { status: 'open' };
+    expect(buildCountFilter(filters, { searchFields: ['title'] })).toBe(filters);
+    expect(buildCountFilter()).toEqual({});
+  });
+});

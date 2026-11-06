@@ -20,14 +20,13 @@ async function createRoutes(fastify, options) {
 
   // Setup routes for each model
   models.forEach(model => {
-    const modelName = model.collection.name;
     const baseRoute = `${prefix}/${model.collection.name}`;
 
     // Setup basic CRUD routes and get reference fields
     const { referenceFields } = setupCrudRoutes(fastify, model, baseRoute, { methods, userScoped });
 
-    // Setup nested routes for references
-    setupNestedRoutes(fastify, model, prefix, referenceFields, { methods });
+    // Setup nested routes for references, under the same user scope
+    setupNestedRoutes(fastify, model, prefix, referenceFields, { methods, userScoped });
   });
 }
 

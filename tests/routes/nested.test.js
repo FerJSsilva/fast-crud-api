@@ -1,7 +1,7 @@
 const { setupNestedRoutes } = require('../../src/routes/nested');
 const { isMethodAllowed } = require('../../src/validators/method');
 const { transformDocument } = require('../../src/utils/document');
-const { buildQuery } = require('../../src/utils/query');
+const { buildQuery, buildCountFilter } = require('../../src/utils/query');
 
 // Mock external modules
 jest.mock('../../src/validators/method');
@@ -103,7 +103,7 @@ describe('Nested Routes', () => {
     setupNestedRoutes(fastifyMock, modelMock, prefix, referenceFields, options);
     
     // Get the handler for the first route (author)
-    const authorRouteHandler = fastifyMock.get.mock.calls[0][1];
+    const authorRouteHandler = fastifyMock.get.mock.calls[0][1].handler;
     
     // Request mock for the nested route
     const request = {
@@ -155,7 +155,7 @@ describe('Nested Routes', () => {
     setupNestedRoutes(fastifyMock, modelMock, prefix, referenceFields, options);
     
     // Get the handler for the first route (author)
-    const authorRouteHandler = fastifyMock.get.mock.calls[0][1];
+    const authorRouteHandler = fastifyMock.get.mock.calls[0][1].handler;
     
     // Request mock with search
     const request = {
@@ -203,7 +203,7 @@ describe('Nested Routes', () => {
     setupNestedRoutes(fastifyMock, modelMock, prefix, referenceFields, options);
     
     // Get the handler for the first route (author)
-    const authorRouteHandler = fastifyMock.get.mock.calls[0][1];
+    const authorRouteHandler = fastifyMock.get.mock.calls[0][1].handler;
     
     // Request mock without pagination parameters
     const request = {
@@ -231,7 +231,7 @@ describe('Nested Routes', () => {
     setupNestedRoutes(fastifyMock, modelMock, prefix, referenceFields, options);
     
     // Get the handler for the first route (author)
-    const authorRouteHandler = fastifyMock.get.mock.calls[0][1];
+    const authorRouteHandler = fastifyMock.get.mock.calls[0][1].handler;
     
     // Test cases for different populate formats
     const testCases = [
@@ -279,7 +279,7 @@ describe('Nested Routes', () => {
     setupNestedRoutes(fastifyMock, modelMock, prefix, referenceFields, options);
     
     // Get the handler for the first route (author)
-    const authorRouteHandler = fastifyMock.get.mock.calls[0][1];
+    const authorRouteHandler = fastifyMock.get.mock.calls[0][1].handler;
     
     // Request mock with multiple different query parameters
     const request = {
@@ -353,7 +353,7 @@ describe('Nested Routes', () => {
     setupNestedRoutes(fastifyMock, modelMock, prefix, referenceFields, options);
     
     // Get the route handler
-    const routeHandler = fastifyMock.get.mock.calls[0][1];
+    const routeHandler = fastifyMock.get.mock.calls[0][1].handler;
     
     // Request mock
     const request = {
@@ -363,5 +363,122 @@ describe('Nested Routes', () => {
     
     // Call the handler and verify that the error is propagated
     await expect(routeHandler(request)).rejects.toThrow('Query error');
+  });
+
+  // The nested routes answer through the same guarded listing as GET /api/resource (SEC-104).
+  describe('query guards on the nested route', () => {
+    let handler;
+    let reply;
+
+    beforeEach(() => {
+      setupNestedRoutes(fastifyMock, modelMock, prefix, referenceFields, options);
+      handler = fastifyMock.get.mock.calls[0][1].handler;
+      reply = { code: jest.fn().mockReturnThis(), send: jest.fn().mockReturnThis() };
+    });
+
+    test('should answer 400 for an invalid sort instead of failing with 500', async () => {
+      await handler({ params: { refId: 'user-123' }, query: { sort: 'not-json' } }, reply);
+
+      expect(reply.code).toHaveBeenCalledWith(400);
+      expect(buildQuery).not.toHaveBeenCalled();
+    });
+
+    test('should strip Mongo operator injection from the filters', async () => {
+      await handler({ params: { refId: 'user-123' }, query: { role: { $ne: 'admin' }, status: 'active' } }, reply);
+
+      const [, filters] = buildQuery.mock.calls[0];
+      expect(filters).toEqual({ role: {}, status: 'active', author: 'cast-user-123' });
+    });
+
+    test('should not let the client move the reference to another record', async () => {
+      await handler({ params: { refId: 'user-123' }, query: { author: 'user-999' } }, reply);
+
+      const [, filters] = buildQuery.mock.calls[0];
+      expect(filters.author).toBe('cast-user-123');
+    });
+
+    test('should cap an oversized limit at the hard maximum', async () => {
+      const result = await handler({ params: { refId: 'user-123' }, query: { limit: '999999' } }, reply);
+
+      expect(result.pagination.limit).toBe(100);
+    });
+
+    test('should count with the search, so total describes what was found', async () => {
+      buildCountFilter.mockImplementation((filters, { search }) => ({ ...filters, searched: search }));
+
+      await handler({ params: { refId: 'user-123' }, query: { search: 'mongo' } }, reply);
+
+      expect(buildCountFilter).toHaveBeenCalledWith(
+        { author: 'cast-user-123' },
+        { search: 'mongo', searchFields: ['title', 'content'] }
+      );
+      expect(modelMock.countDocuments).toHaveBeenCalledWith({ author: 'cast-user-123', searched: 'mongo' });
+    });
+  });
+
+  // A user-scoped resource keeps its scope on the nested routes too (SEC-105).
+  describe('user-scoped resources on the nested route', () => {
+    let habitsModel;
+    let routes;
+    let reply;
+
+    beforeEach(() => {
+      habitsModel = {
+        collection: { name: 'user-habits' },
+        schema: {
+          paths: {
+            userId: { options: { ref: 'User' }, cast: jest.fn(id => id) },
+            habitId: { options: { ref: 'Habit' }, cast: jest.fn(id => id) },
+            note: { instance: 'String' }
+          }
+        },
+        countDocuments: jest.fn().mockResolvedValue(1)
+      };
+      setupNestedRoutes(fastifyMock, habitsModel, prefix, ['userId', 'habitId'], {
+        methods: { 'user-habits': ['GET'] },
+        userScoped: ['user-habits']
+      });
+      routes = Object.fromEntries(fastifyMock.get.mock.calls.map(([path, routeOptions]) => [path, routeOptions]));
+      reply = { code: jest.fn().mockReturnThis(), send: jest.fn().mockReturnThis() };
+    });
+
+    test('should attach the user scope preHandler to every nested route', () => {
+      expect(Object.keys(routes)).toEqual(['/api/user/:refId/user-habits', '/api/habit/:refId/user-habits']);
+      for (const routeOptions of Object.values(routes)) {
+        expect(typeof routeOptions.preHandler).toBe('function');
+      }
+    });
+
+    test('should fail closed with 401 when the caller is unknown, even past the preHandler', async () => {
+      await routes['/api/habit/:refId/user-habits'].handler({ params: { refId: 'h1' }, query: {} }, reply);
+
+      expect(reply.code).toHaveBeenCalledWith(401);
+      expect(buildQuery).not.toHaveBeenCalled();
+    });
+
+    test('should list only the caller\'s documents under another record', async () => {
+      await routes['/api/habit/:refId/user-habits'].handler({ userId: 'me', params: { refId: 'h1' }, query: {} }, reply);
+
+      const [, filters] = buildQuery.mock.calls[0];
+      expect(filters).toEqual({ habitId: 'h1', userId: 'me' });
+    });
+
+    test('should not return another user\'s documents through /user/:refId', async () => {
+      const result = await routes['/api/user/:refId/user-habits'].handler(
+        { userId: 'me', params: { refId: 'someone-else' }, query: {} },
+        reply
+      );
+
+      expect(result.data).toEqual([]);
+      expect(result.pagination.total).toBe(0);
+      expect(buildQuery).not.toHaveBeenCalled();
+    });
+
+    test('should list the caller\'s own documents through /user/:refId', async () => {
+      await routes['/api/user/:refId/user-habits'].handler({ userId: 'me', params: { refId: 'me' }, query: {} }, reply);
+
+      const [, filters] = buildQuery.mock.calls[0];
+      expect(filters).toEqual({ userId: 'me' });
+    });
   });
 });

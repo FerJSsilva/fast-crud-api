@@ -1,8 +1,7 @@
 const { transformDocument } = require('../utils/document');
-const { buildQuery } = require('../utils/query');
 const { isMethodAllowed } = require('../validators/method');
 const { createUserScopeHandler } = require('../middleware/user-scope');
-const { sanitizeFilter, sanitizeSort, clampLimit } = require('../utils/sanitize');
+const { listDocuments } = require('./list');
 
 /**
  * Setup basic CRUD routes for a model
@@ -31,70 +30,15 @@ function setupCrudRoutes(fastify, model, baseRoute, options = {}) {
     return schemaType.options && schemaType.options.ref;
   });
 
-  // List route (GET /api/resource)
+  // List route (GET /api/resource): the one listing path, shared with the nested routes
   if (isMethodAllowed(modelName, 'GET', methods)) {
     const routeOptions = {
       preHandler: userScopeHandler || undefined,
-      handler: async (request, reply) => {
-        const {
-          page = 1,
-          limit = 10,
-          sort,
-          search,
-          populate,
-          ...rawFilters
-        } = request.query;
-
-        // Strip Mongo operator-injection vectors ($ne, $where, dotted paths)
-        // from client-supplied filters before they reach the query.
-        const filters = sanitizeFilter(rawFilters);
-
-        // Convert string values to ObjectId for reference fields
-        referenceFields.forEach(field => {
-          if (filters[field]) {
-            filters[field] = model.schema.paths[field].cast(filters[field]);
-          }
-        });
-
-        // Defensive sort parsing: invalid JSON answers 400, not a 500.
-        let sortQuery;
-        try {
-          sortQuery = sanitizeSort(sort);
-        } catch (err) {
-          reply.code(400).send({
-            error: 'BadRequest',
-            message: 'Invalid sort parameter: must be valid JSON'
-          });
-          return;
-        }
-
-        const safeLimit = clampLimit(limit);
-        const safePage = Math.max(parseInt(page, 10) || 1, 1);
-
-        const query = buildQuery(model, filters, {
-          page: safePage,
-          limit: safeLimit,
-          sort: sortQuery,
-          search,
-          searchFields: searchableFields,
-          populate
-        });
-
-        const [data, total] = await Promise.all([
-          query.exec(),
-          model.countDocuments(filters)
-        ]);
-
-        return {
-          data: data.map(doc => transformDocument(doc)),
-          pagination: {
-            total,
-            page: safePage,
-            limit: safeLimit,
-            pages: Math.ceil(total / safeLimit)
-          }
-        };
-      }
+      handler: (request, reply) => listDocuments(model, request, reply, {
+        searchableFields,
+        referenceFields,
+        userScoped: Boolean(userScopeHandler)
+      })
     };
 
     fastify.get(baseRoute, routeOptions);

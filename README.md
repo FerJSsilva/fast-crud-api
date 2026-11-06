@@ -99,8 +99,10 @@ DELETE /api/users/:id
 
 #### Nested Routes
 ```http
-GET /api/users/:userId/posts
+GET /api/user/:userId/posts
 ```
+
+The first segment is the `ref` of the reference field, lower-cased (`ref: 'User'` gives `/api/user/...`). A nested route lists through the same path as `GET /api/posts`: the same filters, sort, search and page-size cap, and, for a user-scoped resource, the same user scope.
 
 ### User-Scoped Resources
 
@@ -223,6 +225,7 @@ src/
 │   └── user-scope.js      # User-scoped resource middleware
 ├── routes/
 │   ├── crud.js            # CRUD route handlers
+│   ├── list.js            # The one listing path, shared by list and nested routes
 │   └── nested.js          # Nested route handlers
 └── validators/
     └── method.js          # Method validation utilities

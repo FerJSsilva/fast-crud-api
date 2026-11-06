@@ -13,6 +13,35 @@
  */
 const { escapeRegExp } = require('./sanitize');
 
+/**
+ * The $or conditions of a text search, or null when there is nothing to search.
+ * The term is escaped so it matches literally and cannot trigger ReDoS.
+ * @param {String} search - Search term
+ * @param {Array} searchFields - Fields to search in
+ * @returns {Array|null} One case-insensitive condition per field
+ */
+function buildSearchConditions(search, searchFields = []) {
+  if (!search || searchFields.length === 0) return null;
+  const safeSearch = escapeRegExp(search);
+  return searchFields.map(field => ({
+    [field]: { $regex: safeSearch, $options: 'i' }
+  }));
+}
+
+/**
+ * The filter a listing counts with: the same filters plus the same search the
+ * page itself uses, so total and pages describe what the search found.
+ * @param {Object} filters - Query filters
+ * @param {Object} options - The search of the listing
+ * @param {String} options.search - Search term
+ * @param {Array} options.searchFields - Fields to search in
+ * @returns {Object} Filter for countDocuments
+ */
+function buildCountFilter(filters = {}, { search, searchFields = [] } = {}) {
+  const conditions = buildSearchConditions(search, searchFields);
+  return conditions ? { ...filters, $or: conditions } : filters;
+}
+
 function buildQuery(model, filters = {}, options = {}) {
   const {
     page = 1,
@@ -25,14 +54,9 @@ function buildQuery(model, filters = {}, options = {}) {
 
   let query = model.find(filters);
 
-  // Apply text search if provided
-  if (search && searchFields.length > 0) {
-    // Escape regex metacharacters so the term matches literally and cannot
-    // trigger ReDoS or alter the pattern.
-    const safeSearch = escapeRegExp(search);
-    const searchConditions = searchFields.map(field => ({
-      [field]: { $regex: safeSearch, $options: 'i' }
-    }));
+  // Apply text search if provided (the term is escaped: see buildSearchConditions)
+  const searchConditions = buildSearchConditions(search, searchFields);
+  if (searchConditions) {
     query = query.or(searchConditions);
   }
 
@@ -53,4 +77,4 @@ function buildQuery(model, filters = {}, options = {}) {
   return query;
 }
 
-module.exports = { buildQuery };
+module.exports = { buildQuery, buildSearchConditions, buildCountFilter };

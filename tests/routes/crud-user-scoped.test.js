@@ -576,4 +576,64 @@ describe('CRUD Routes - User Scoped', () => {
       expect(postRoutePreHandler).toBeUndefined();
     });
   });
+
+  // Defense in depth (SEC-105): each handler fails closed on its own, even if the
+  // preHandler was skipped, and never reaches the database without the caller.
+  describe('Handlers fail closed without the caller', () => {
+    let reply;
+
+    beforeEach(() => {
+      reply = {
+        code: jest.fn().mockReturnThis(),
+        send: jest.fn().mockReturnThis()
+      };
+    });
+
+    const expectUnauthorized = () => {
+      expect(reply.code).toHaveBeenCalledWith(401);
+      expect(reply.send).toHaveBeenCalledWith({
+        error: 'Unauthorized',
+        message: 'Authentication required'
+      });
+    };
+
+    test('GET list answers 401 and queries nothing', async () => {
+      const result = await listRouteHandler({ query: {} }, reply);
+
+      expect(result).toBeUndefined();
+      expectUnauthorized();
+      expect(buildQuery).not.toHaveBeenCalled();
+    });
+
+    test('GET single answers 401 and queries nothing', async () => {
+      await getSingleRouteHandler({ params: { id: 'habit1' }, query: {} }, reply);
+
+      expectUnauthorized();
+      expect(modelMock.findOne).not.toHaveBeenCalled();
+      expect(modelMock.findById).not.toHaveBeenCalled();
+    });
+
+    test('PUT answers 401 and changes nothing', async () => {
+      await putRouteHandler({ params: { id: 'habit1' }, body: { habitId: 'x' } }, reply);
+
+      expectUnauthorized();
+      expect(modelMock.findOneAndUpdate).not.toHaveBeenCalled();
+      expect(modelMock.findByIdAndUpdate).not.toHaveBeenCalled();
+    });
+
+    test('GET single puts the owner in the same query that reads', async () => {
+      await getSingleRouteHandler({ userId: 'auth0|123', params: { id: 'habit1' }, query: {} }, reply);
+
+      expect(modelMock.findOne).toHaveBeenCalledWith({ _id: 'habit1', userId: 'auth0|123' });
+      expect(modelMock.findById).not.toHaveBeenCalled();
+    });
+
+    test('DELETE answers 401 and deletes nothing', async () => {
+      await deleteRouteHandler({ params: { id: 'habit1' } }, reply);
+
+      expectUnauthorized();
+      expect(modelMock.findOneAndDelete).not.toHaveBeenCalled();
+      expect(modelMock.findByIdAndDelete).not.toHaveBeenCalled();
+    });
+  });
 });
